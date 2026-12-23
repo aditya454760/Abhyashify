@@ -1,0 +1,18 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {handle,XAI_ENDPOINT} from './worker.mjs';
+const origin='https://aditya454760.github.io';
+const env={ALLOWED_ORIGIN:origin,XAI_API_KEY:'fixture-secret-not-real',PREPKRAM_PROXY_TOKEN:'fixture-proxy-token-only-32-characters'};
+const payload={system:'Return JSON; no markdown',messages:[{role:'user',content:'hello'}]};
+const make=(p=payload,headers={},method='POST',path='/grok')=>new Request('https://proxy.test'+path,{method,headers:{origin,'authorization':'Bearer '+env.PREPKRAM_PROXY_TOKEN,'content-type':'application/json',...headers},...(method==='POST'?{body:JSON.stringify(p)}:{})});
+const noFetch=()=>{throw Error('upstream must not be called')};
+const result=(text=JSON.stringify({reply:'Hello',actions:[]}))=>new Response(JSON.stringify({status:'completed',output:[{type:'reasoning',summary:[]},{type:'message',role:'assistant',content:[{type:'output_text',text}]}]}));
+test('preflight only allows configured origin and headers',async()=>{const r=await handle(make(payload,{},'OPTIONS'),env,noFetch);assert.equal(r.status,204);assert.equal(r.headers.get('access-control-allow-origin'),origin);assert.equal(r.headers.get('access-control-allow-headers'),'Authorization, Content-Type')});
+test('foreign origin refused',async()=>assert.equal((await handle(make(payload,{origin:'https://foreign.test'}),env,noFetch)).status,403));
+test('unconfigured or short token refuses access',async()=>assert.equal((await handle(make(),{...env,PREPKRAM_PROXY_TOKEN:'short'},noFetch)).status,503));
+test('wrong token refused',async()=>assert.equal((await handle(make(payload,{authorization:'Bearer wrong'}),env,noFetch)).status,401));
+test('wrong path / wrong method refused',async()=>{assert.equal((await handle(make(payload,{},'POST','/anything'),env,noFetch)).status,404);assert.equal((await handle(make(payload,{},'GET'),env,noFetch)).status,405)});
+test('bad schema and oversized body refused',async()=>{assert.equal((await handle(make({messages:[{role:'assistant',content:'x'}]}),env,noFetch)).status,400);assert.equal((await handle(make({system:'x'.repeat(65536),messages:payload.messages}),env,noFetch)).status,413)});
+test('valid request uses server key, private input and fixed model; emits app contract',async()=>{const r=await handle(make({...payload,model:'expensive-client-model',store:true}),env,(u,o)=>{assert.equal(u,XAI_ENDPOINT);assert.equal(o.headers.authorization,'Bearer '+env.XAI_API_KEY);const p=JSON.parse(o.body);assert.equal(p.model,'grok-4.7');assert.equal(p.store,false);assert.equal(p.max_output_tokens,1600);assert.deepEqual(p.input,[{role:'system',content:payload.system},...payload.messages]);assert(!o.body.includes(env.PREPKRAM_PROXY_TOKEN));return result()});assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'no-store');assert.deepEqual(JSON.parse((await r.json()).text),{reply:'Hello',actions:[]})});
+test('malformed and incomplete output fails safely',async()=>{for(const fetch of [()=>result('not json'),()=>new Response(JSON.stringify({status:'incomplete',output:[]}))])assert.equal((await handle(make(),env,fetch)).status,502)});
+test('upstream errors are redacted and not retried',async()=>{let calls=0;const r=await handle(make(),env,()=>{calls++;return new Response(env.XAI_API_KEY,{status:429})});assert.equal(calls,1);assert.equal(r.status,429);assert(!(await r.text()).includes(env.XAI_API_KEY))});

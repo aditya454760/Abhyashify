@@ -47,7 +47,19 @@ Open the link above in Chrome or Edge. On a computer there's an install icon in 
 
 ## The assistant
 
-It works out of the box with no account and no cost. Without a key it uses a built-in understanding of everyday requests ("remind me to revise ML at 8 pm", "schedule a mock test on Sunday at 10", "make accent teal and background aurora", "how do I log a session?"). For free-form requests there is an optional Smart mode: in the assistant's settings I paste my own Gemini (free) or Anthropic key, and the assistant then uses that model to understand me. The model can only ask the app to do things from a fixed list, and the app checks each one. It can't delete courses or data, and replacing the whole schedule needs a yes first.
+It works out of the box with no account and no cost. Without a key it uses a built-in understanding of everyday requests ("remind me to revise ML at 8 pm", "schedule a mock test on Sunday at 10", "make accent teal and background aurora", "how do I log a session?"). For free-form requests there is an optional Smart mode: in the assistant's settings I paste my own Gemini (free) or Anthropic key, or configure the optional private xAI Grok proxy, and the assistant then uses that model to understand me. The model can only ask the app to do things from a fixed list, and the app checks each one. It can't delete courses or data, and replacing the whole schedule needs a yes first.
+
+### xAI Grok Smart mode
+
+Grok runs through a private HTTPS proxy, rather than exposing an xAI API key in the public GitHub Pages site. It uses xAI's [Responses API](https://docs.x.ai/developers/rest-api-reference/inference/responses), and the existing validated assistant actions and offline fallback still apply.
+
+1. Create an xAI API key in the [xAI Console](https://console.x.ai/). Set a conservative spend limit and check which model your team can use.
+2. In a terminal, run `cd grok-proxy`, then `npx wrangler login` and `npx wrangler deploy` to deploy the private Cloudflare Worker (review the deployment/account prompts). The repository config allows the Pages site's origin and selects the Grok model; change `XAI_MODEL` if your account requires another model.
+3. Run `npx wrangler secret put XAI_API_KEY` and enter your xAI key. Generate a separate long random access token (for example, `openssl rand -hex 32` locally) and store it with `npx wrangler secret put PREPKRAM_PROXY_TOKEN`. Do not commit, share or paste either secret in public chat. The worker refuses requests if either secret is missing.
+4. In Prepkram, open the assistant gear, choose **xAI Grok (private proxy)**, enter your Worker URL ending in `/grok`, then the separate proxy access token (not the xAI key). The access token is stored in local device settings; the xAI key stays in the Worker. The assistant sends chat and a compact schedule summary via your Worker to xAI with storage disabled. For a different site, update `ALLOWED_ORIGIN`.
+5. Ask a short question first. Then try an assistant reminder action; check it in Plan. Failed or rate-limited calls fall back to the built-in assistant with an explanation. Rotating the token revokes access from old devices. Only give your proxy token to trusted users; for broader release, add individual user authentication and rate limiting, as a shared token is not suitable for a public proxy.
+
+The proxy tests are `node --test grok-proxy/worker.test.mjs`. Client tests cover Grok using a mock network. A real provider request needs the deployed Worker, authorized key, and an xAI account with billing/credits; no live paid call was made during development.
 
 Things worth knowing:
 
@@ -60,7 +72,7 @@ Things worth knowing:
 - Exam catalogue: subjects and typical timings were written from general knowledge, not downloaded from official sites. Check the syllabus and date on the exam body's own website, and edit the subjects if they differ.
 - A mock test is scheduled, timed with the study timer, and its score is saved and shown in the Report tab. There's no built-in question bank. In Smart mode I can ask it to quiz me in the chat.
 - Voice needs a browser with speech support (Chrome, Edge and Safari have it). Listening needs the internet and microphone permission, and Chrome sends the audio to Google to turn it into text. The male and female voices are the ones installed on the device. If the device has only one kind, the assistant shifts the pitch.
-- My key is stored only on this device and is sent only to the provider I chose. In Smart mode my messages and a short summary of my schedule go to that provider.
+- For Gemini and Anthropic, my key is stored only on this device and sent only to the chosen provider. For Grok, only the separate private proxy token is stored on-device; the xAI key is held by the server. In Smart mode my messages and a short summary of my schedule go to that provider.
 
 ## What's in the repo
 

@@ -1,5 +1,5 @@
 /* ---------- assistant: settings, chat history ---------- */
-let ACFG=Object.assign({gender:'female',rate:1,lang:'en-IN',voiceName:'',speak:false,provider:'',key:'',model:''},lsGet('pl.asst',{}));
+let ACFG=Object.assign({gender:'female',rate:1,lang:'en-IN',voiceName:'',speak:false,provider:'',key:'',model:'',grokProxy:''},lsGet('pl.asst',{}));
 let CHAT=lsGet('pl.chat',[]);
 let PENDING=null,LASTSNAP=null;
 ACFG.lang=LANG==='hi'?'hi-IN':'en-IN';
@@ -679,9 +679,10 @@ async function brain(text){
 }
 
 /* ---------- optional smart mode: your own AI key, called straight from this device ---------- */
-const AI_PROVIDERS={gemini:{label:'Google Gemini (free key)',model:'gemini-3.8-flash'},anthropic:{label:'Anthropic Claude',model:'claude-haiku-4-5-20251001'}};
+const AI_PROVIDERS={gemini:{label:'Google Gemini (free key)',model:'gemini-3.8-flash'},anthropic:{label:'Anthropic Claude',model:'claude-haiku-4-5-20251001'},grok:{label:'xAI Grok (private proxy)',model:'server-selected'}};
 let GEM_OK='',GEM_NOTHINK=false;
-const aiReady=()=>!!(ACFG.provider&&AI_PROVIDERS[ACFG.provider]&&ACFG.key);
+function grokEndpoint(){try{const u=new URL(ACFG.grokProxy);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash?u.href:''}catch(e){return ''}}
+const aiReady=()=>!!(ACFG.provider&&AI_PROVIDERS[ACFG.provider]&&ACFG.key&&(ACFG.provider!=='grok'||grokEndpoint()));
 const ACTION_DOC=`Action types (all fields optional unless marked; dates are YYYY-MM-DD, times are 24-hour HH:MM, in the user's local time):
 set_reminder {at:"YYYY-MM-DD HH:MM" (required), text, kind:"reminder"|"alarm", repeat:"daily"|"weekdays"|"weekly"}
 cancel_reminder {match: words from its text, or "all"}
@@ -766,6 +767,15 @@ async function aiCall(system,msgs){
       }
       if(!res.ok)throw new Error(aiErr(res.status,data&&data.error&&data.error.message));
       text=data.candidates&&data.candidates[0]&&data.candidates[0].content&&data.candidates[0].content.parts&&data.candidates[0].content.parts.filter(p=>!p.thought).map(p=>p.text||'').join('');
+    }else if(ACFG.provider==='grok'){
+      const endpoint=grokEndpoint();
+      if(!endpoint)throw new Error('Set an HTTPS Grok proxy URL in assistant settings.');
+      res=await fetch(endpoint,{method:'POST',signal:ctl.signal,redirect:'error',credentials:'omit',
+        headers:{'content-type':'application/json','authorization':'Bearer '+ACFG.key},
+        body:JSON.stringify({system,messages:msgs.map(m=>({role:m.role,content:m.text}))})});
+      data=await res.json().catch(()=>({}));
+      if(!res.ok)throw new Error(res.status===401||res.status===403?'Grok proxy access was rejected. Check the access token and the allowed site origin.':res.status===429?'Grok is rate-limited or over its budget. Try again later.':res.status===503?'The Grok proxy is not configured or Grok is busy. Check its deployment.':'The Grok request failed ('+res.status+'). Check the proxy configuration.');
+      text=typeof data.text==='string'?data.text:'';
     }else{
       res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:ctl.signal,
         headers:{'content-type':'application/json','x-api-key':ACFG.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
@@ -782,7 +792,7 @@ async function aiCall(system,msgs){
     throw e;
   }finally{clearTimeout(to)}
 }
-const aiErr=(s,m)=>s===401||s===403||s===400&&/api key|API_KEY/i.test(m||'')?'The AI key was rejected. Check it in the gear menu.':s===429?'The AI is rate-limited right now. Try again in a minute.':s===503||s===500||s===502?'Google\'s AI is busy right now. Try again in a moment.':'The AI returned an error ('+s+')'+(m?': '+String(m).slice(0,120):'')+'.';
+const aiErr=(s,m)=>s===401||s===403||s===400&&/api key|API_KEY/i.test(m||'')?'The AI key was rejected. Check it in the gear menu.':s===429?'The AI is rate-limited right now. Try again in a minute.':s===503||s===500||s===502?'The AI provider is busy right now. Try again in a moment.':'The AI returned an error ('+s+')'+(m?': '+String(m).slice(0,120):'')+'.';
 function parseAI(text){
   let s=String(text).trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
   const a=s.indexOf('{'),b=s.lastIndexOf('}');
@@ -951,7 +961,7 @@ function cfgHtml(){
   const base=(ACFG.lang||'en-IN').slice(0,2).toLowerCase();
   const vs=VOICES.filter(v=>(v.lang||'').toLowerCase().startsWith(base));
   const pv=pickVoice();
-  const prov=ACFG.provider||'';
+  const prov=AI_PROVIDERS[ACFG.provider]?ACFG.provider:'';
   const voiceNote=!SYN_?H('This browser cannot speak answers aloud. Chrome, Edge or Safari can.','यह ब्राउज़र जवाब बोलकर नहीं सुना सकता। Chrome, Edge या Safari सुना सकते हैं।')
     :pv.shifted&&VOICES.length?H('This device has no '+ACFG.gender+' voice for this language, so I shift the pitch of the one it has. Pick a specific voice below to change that.','इस डिवाइस में इस भाषा की '+(ACFG.gender==='male'?'पुरुष':'महिला')+' आवाज़ नहीं है, इसलिए मैं उपलब्ध आवाज़ की पिच बदल {देता|देती} हूँ। इसे बदलने के लिए नीचे कोई ख़ास आवाज़ चुनें।')
     :pv.v?H('Using: ','इस्तेमाल हो रही है: ')+esc(pv.v.name)
@@ -970,9 +980,9 @@ function cfgHtml(){
     <div class="stack" style="gap:8px;margin-top:6px"><span class="kick">${H('Smart mode (optional)','स्मार्ट मोड (वैकल्पिक)')}</span>
       <p class="small muted">${H('Without a key I use my built-in understanding, which handles the common requests and needs no account. For free-form requests, paste your own AI key. It is stored only on this device and sent only to the provider you choose. In Smart mode your messages and a short summary of your schedule go to that provider.','बिना API key के मैं अपनी बिल्ट-इन समझ से काम {करता|करती} हूँ, जो आम अनुरोध सँभाल लेती है और जिसके लिए कोई खाता नहीं चाहिए। खुले-ढंग के अनुरोधों के लिए अपनी AI key चिपकाएँ। वह सिर्फ़ इसी डिवाइस पर रहती है और सिर्फ़ आपके चुने प्रदाता को भेजी जाती है। स्मार्ट मोड में आपके संदेश और आपकी समय-सारणी का छोटा सार उसी प्रदाता को जाता है।')}</p>
       <label class="field">${H('Provider','प्रदाता')}<select data-cfg="provider"><option value="">${H('Off (built-in)','बंद (बिल्ट-इन)')}</option>${Object.keys(AI_PROVIDERS).map(k=>`<option value="${k}"${prov===k?' selected':''}>${esc(LANG==='hi'&&k==='gemini'?'Google Gemini (मुफ़्त की)':AI_PROVIDERS[k].label)}</option>`).join('')}</select></label>
-      ${prov?`<label class="field">${H('API key','API key')}<input type="password" data-cfg="key" value="${esc(ACFG.key)}" autocomplete="off" spellcheck="false" placeholder="${H('Paste your key','अपनी key चिपकाएँ')}"></label>
-      <label class="field">${H('Model (optional)','मॉडल (वैकल्पिक)')}<input type="text" data-cfg="model" value="${esc(ACFG.model)}" placeholder="${esc(AI_PROVIDERS[prov].model)}" spellcheck="false"></label>
-      <p class="small muted">${prov==='gemini'?H('Get a free key at aistudio.google.com/apikey.','aistudio.google.com/apikey पर मुफ़्त की पाएँ।'):H('Get a key at console.anthropic.com. Usage is billed to you.','console.anthropic.com पर की पाएँ। इस्तेमाल का ख़र्च आपके खाते से लगेगा।')}</p>
+      ${prov?`${prov==='grok'?`<label class="field">${H('Grok proxy URL (HTTPS)','Grok प्रॉक्सी URL (HTTPS)')}<input type="url" data-cfg="grokProxy" value="${esc(ACFG.grokProxy)}" placeholder="https://your-worker.workers.dev/grok" spellcheck="false"></label>`:`<label class="field">${H('Model (optional)','मॉडल (वैकल्पिक)')}<input type="text" data-cfg="model" value="${esc(ACFG.model)}" placeholder="${esc(AI_PROVIDERS[prov].model)}" spellcheck="false"></label>`}
+      <label class="field">${prov==='grok'?H('Proxy access token','प्रॉक्सी एक्सेस टोकन'):H('API key','API key')}<input type="password" data-cfg="key" value="${esc(ACFG.key)}" autocomplete="off" spellcheck="false" placeholder="${prov==='grok'?H('Paste your proxy token','अपना प्रॉक्सी टोकन चिपकाएँ'):H('Paste your key','अपनी key चिपकाएँ')}"></label>
+      <p class="small muted">${prov==='gemini'?H('Get a free key at aistudio.google.com/apikey.','aistudio.google.com/apikey पर मुफ़्त की पाएँ।'):prov==='grok'?H('Deploy the private Grok proxy as described in the repository README. Enter its access token, not your xAI API key. Your messages and schedule summary are sent through that proxy to xAI. Usage is billed to the proxy owner.','रिपॉज़िटरी README के अनुसार निजी Grok प्रॉक्सी तैनात करें। अपना xAI API key नहीं, उसका एक्सेस टोकन डालें। संदेश और समय-सारणी का सार प्रॉक्सी से xAI को भेजे जाते हैं। खर्च प्रॉक्सी के मालिक के खाते से लगेगा।'):H('Get a key at console.anthropic.com. Usage is billed to you.','console.anthropic.com पर की पाएँ। इस्तेमाल का ख़र्च आपके खाते से लगेगा।')}</p>
       <button type="button" class="btn ghost danger" data-asa="rmkey">${H('Remove my key','मेरी की हटाएँ')}</button>`:''}</div>
     <button type="button" class="btn ghost" data-asa="clear">${H('Clear this conversation','यह बातचीत साफ़ करें')}</button>`;
 }
@@ -980,11 +990,12 @@ function cfgChange(t){
   const k=t.dataset.cfg;if(!k)return;
   let v=t.type==='checkbox'?t.checked:t.value;
   if(k==='rate')v=Math.min(1.4,Math.max(.7,+v||1));
-  if(k==='key'||k==='model')v=String(v).trim();
+  if(k==='key'||k==='model'||k==='grokProxy')v=String(v).trim();
   if(k==='lang'){ACFG.voiceName=''}
-  if(k==='provider'){ACFG.model=''}
+  if(k==='provider'&&v!==ACFG.provider){ACFG.model='';ACFG.key='';GEM_OK='';GEM_NOTHINK=false}
+  if(k==='grokProxy'&&v!==ACFG.grokProxy){ACFG.key=''}
   ACFG[k]=v;saveAcfg();
-  if(k==='provider'||k==='lang'||k==='speak'){const c=document.getElementById('as-cfg');if(c)c.innerHTML=cfgHtml()}
+  if(k==='provider'||k==='lang'||k==='speak'||k==='grokProxy'){const c=document.getElementById('as-cfg');if(c)c.innerHTML=cfgHtml()}
   const sub=document.getElementById('as-sub');if(sub)sub.textContent=modeLabel();
   if(k==='rate'){const l=t.closest('label');if(l&&l.firstChild)l.firstChild.textContent='Speed '+(+v).toFixed(1)+'× '}
 }
@@ -1000,7 +1011,7 @@ document.addEventListener('click',e=>{
   else if(a==='gender'){ACFG.gender=t.dataset.v;ACFG.voiceName='';saveAcfg();const c=document.getElementById('as-cfg');if(c)c.innerHTML=cfgHtml();const sub=document.getElementById('as-sub');if(sub)sub.textContent=modeLabel();speak(H('Hello, I am '+asstName()+'. This is my voice.','नमस्ते, मैं '+asstName()+' हूँ। यह मेरी आवाज़ है।'))}
   else if(a==='testvoice')speak(H('Hello! I am '+asstName()+', your study assistant. This is how I sound.','नमस्ते! मैं '+asstName()+' हूँ, आपकी पढ़ाई की सहायक। मेरी आवाज़ ऐसी है।'));
   else if(a==='lang'){setLang(t.dataset.v);const sub=document.getElementById('as-sub');if(sub)sub.textContent=modeLabel()}
-  else if(a==='rmkey'){ACFG.key='';ACFG.provider='';ACFG.model='';saveAcfg();const c=document.getElementById('as-cfg');if(c)c.innerHTML=cfgHtml();const sub=document.getElementById('as-sub');if(sub)sub.textContent=modeLabel();toast(H('Key removed','की हटा दी गई'))}
+  else if(a==='rmkey'){ACFG.key='';ACFG.provider='';ACFG.model='';ACFG.grokProxy='';saveAcfg();const c=document.getElementById('as-cfg');if(c)c.innerHTML=cfgHtml();const sub=document.getElementById('as-sub');if(sub)sub.textContent=modeLabel();toast(H('Key removed','की हटा दी गई'))}
   else if(a==='clear'){CHAT=[];saveChat();PENDING=null;asstChips=true;asstView='chat';paintAssistant()}
 });
 document.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.cfg&&asEl()&&asEl().contains(e.target))cfgChange(e.target)});

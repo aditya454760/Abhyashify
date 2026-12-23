@@ -1,0 +1,8 @@
+name = "prepkram-grok"
+main = "worker.mjs"
+compatibility_date = "2026-12-23"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGIN = "https://aditya454760.github.io"
+XAI_MODEL = "grok-4.7"

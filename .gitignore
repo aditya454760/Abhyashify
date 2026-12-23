@@ -1,1 +1,7 @@
 __pycache__/
+
+# Personal development secrets for Grok proxy
+grok-proxy/.dev.vars*
+grok-proxy/.env*
+grok-proxy/.wrangler/
+node_modules/
