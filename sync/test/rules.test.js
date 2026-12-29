@@ -25,6 +25,8 @@ await t('session end before start is rejected',assertFails(setDoc(doc(A,'courses
 await t('stranger cannot read sessions',assertFails(getDocs(collection(B,'courses/c1/people/a/sessions'))));
 await t('owner invites by email',assertSucceeds(updateDoc(doc(A,'courses/c1'),{invited:['b@x.com']})));
 await t('invited person joins themselves',assertSucceeds(updateDoc(doc(B,'courses/c1'),{members:['b']})));
+await env.withSecurityRulesDisabled(c=>setDoc(doc(c.firestore(),'courses/poc'),course({members:['c'],invited:['b@x.com']})));
+await t('invited person cannot remove another member',assertFails(updateDoc(doc(B,'courses/poc'),{members:['b']})));
 await t('invited person cannot change the plan',assertFails(updateDoc(doc(B,'courses/c1'),{plan:{subjects:[],blocks:[],x:1}})));
 await t('member can read the owner sessions (combined view)',assertSucceeds(getDocs(collection(B,'courses/c1/people/a/sessions'))));
 await t('member writes own session',assertSucceeds(setDoc(doc(B,'courses/c1/people/b/sessions/s1'),sess('b'))));
@@ -35,7 +37,7 @@ await t('uninvited person cannot join',assertFails(updateDoc(doc(C,'courses/c1')
 await t('owner materials are private from members',assertSucceeds(setDoc(doc(A,'courses/c1/people/a/materials/m1'),{title:'PRML',kind:'theory',total:700,done:10})));
 await t('member cannot read owner materials',assertFails(getDoc(doc(B,'courses/c1/people/a/materials/m1'))));
 await t('material with negative progress is rejected',assertFails(setDoc(doc(A,'courses/c1/people/a/materials/m2'),{title:'x',kind:'theory',total:10,done:-1})));
-await t('usage stores intervals only',assertSucceeds(setDoc(doc(A,'courses/c1/people/a/usage/phone-1_2026-10-05'),{uid:'a',device:'phone-1',day:'2026-10-05',intervals:[[1,2]]})));
+await t('usage stores intervals only',assertSucceeds(setDoc(doc(A,'courses/c1/people/a/usage/phone-1_2026-10-05'),{uid:'a',device:'phone-1',day:'2026-10-05',intervals:[{s:1,e:2}]})));
 await t('usage with extra app-name field is rejected',assertFails(setDoc(doc(A,'courses/c1/people/a/usage/phone-1_2026-10-06'),{uid:'a',device:'phone-1',day:'2026-10-06',intervals:[],apps:['com.x']})));
 await t('random collection is closed',assertFails(setDoc(doc(A,'other/x'),{a:1})));
 await t('owner deletes the course',assertSucceeds(deleteDoc(doc(A,'courses/c1'))));
